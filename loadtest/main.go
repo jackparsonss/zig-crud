@@ -1,16 +1,19 @@
 // Load test for the notes API.
 //
-// It only sends requests whose behavior is the same in every version of the
-// server since /whoami was added, so results from different builds (for
-// example the single-threaded one and the current one) compare directly:
+// It only sends requests that the Zig, Go and Rust servers handle the same
+// way (apitest/ checks that), so their results compare directly:
 //
 //	go -C loadtest run . -url http://127.0.0.1:8080
 //
-// Setup registers a user (ignoring "already exists"), logs in and creates a
-// note to fetch. Each scenario then runs with -c keep-alive connections for -d
-// after a -warmup that isn't measured. Connections are closed between phases:
-// a server that handles one connection at a time would otherwise sit on an
-// idle one forever.
+// Every scenario except list also works against older Zig builds, back to the
+// one that added /whoami. Before LIMIT 100, list returned every note.
+//
+// Setup registers a user (ignoring "already exists"), logs in, creates a note
+// to fetch and tops the table up to 100 notes so list always returns a full
+// page. Each scenario then runs with -c keep-alive connections for -d after a
+// -warmup that isn't measured. Connections are closed between phases: a
+// server that handles one connection at a time would otherwise sit on an idle
+// one forever.
 package main
 
 import (
@@ -52,7 +55,7 @@ func main() {
 	dur := flag.Duration("d", 10*time.Second, "measured duration per scenario")
 	warmup := flag.Duration("warmup", time.Second, "unmeasured warmup per scenario")
 	timeout := flag.Duration("timeout", 5*time.Second, "per-request timeout")
-	only := flag.String("scenarios", "whoami,get,create,login", "comma-separated scenarios to run")
+	only := flag.String("scenarios", "whoami,get,list,create,login", "comma-separated scenarios to run")
 	user := flag.String("user", "loadtest", "username to register and log in as")
 	pass := flag.String("password", "loadtest-password", "password for -user")
 	flag.Parse()
@@ -68,6 +71,7 @@ func main() {
 	all := []scenario{
 		{"whoami", "GET /whoami (JWT check, no database)", "GET", "/whoami", "", true, 200},
 		{"get", "GET /notes/:id (one indexed read)", "GET", fmt.Sprintf("/notes/%d", noteID), "", true, 200},
+		{"list", "GET /notes (100 rows as JSON)", "GET", "/notes", "", true, 200},
 		{"create", "POST /notes (one insert)", "POST", "/notes", "load test note", true, 201},
 		{"login", "POST /login (Argon2id verify)", "POST", "/login", credentials, false, 200},
 	}
@@ -127,6 +131,17 @@ func setup(base, user, pass string) (string, int, error) {
 	}
 	if err := call(client, "POST", base+"/notes", login.Token, "load test target", 201, &note); err != nil {
 		return "", 0, fmt.Errorf("create note: %w", err)
+	}
+
+	var notes []struct{}
+	if err := call(client, "GET", base+"/notes", login.Token, "", 200, &notes); err != nil {
+		return "", 0, fmt.Errorf("list notes: %w", err)
+	}
+	for i := len(notes); i < 100; i++ {
+		var created struct{}
+		if err := call(client, "POST", base+"/notes", login.Token, "load test filler", 201, &created); err != nil {
+			return "", 0, fmt.Errorf("create note: %w", err)
+		}
 	}
 	return login.Token, note.ID, nil
 }

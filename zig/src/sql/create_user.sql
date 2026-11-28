@@ -1,3 +1,3 @@
 INSERT INTO users (username, password)
 VALUES ($1, $2)
-RETURNING username;
+ON CONFLICT (username) DO NOTHING;
