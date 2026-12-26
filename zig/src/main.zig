@@ -1,7 +1,7 @@
 const std = @import("std");
-const pg = @import("pg");
 
 const auth = @import("auth.zig");
+const ConnPool = @import("ConnPool.zig");
 const jwt = @import("jwt.zig");
 
 const Io = std.Io;
@@ -27,12 +27,7 @@ const Note = struct {
 
 const App = struct {
     allocator: Allocator,
-    pool: *pg.Pool,
-    /// One permit per pooled connection. When pg.zig's pool is empty, acquire
-    /// waits by starting two concurrent tasks, which Io.Threaded runs on other
-    /// threads. Waiting here first means the pool always has a connection
-    /// ready, and a queued request only costs a futex wait.
-    db_permits: Io.Semaphore,
+    pool: *ConnPool,
     io: std.Io,
     jwt_secret: []const u8,
 };
@@ -61,32 +56,41 @@ pub fn main(init: std.process.Init) !void {
     const db_host = env.get("DB_HOST") orelse "127.0.0.1";
     const db_port = try envInt(u16, env, "DB_PORT", 5432);
     const pool_size = try envInt(u16, env, "DB_POOL_SIZE", 64);
+    if (pool_size == 0 or pool_size > ConnPool.max_size) {
+        std.debug.print("DB_POOL_SIZE must be from 1 to {d}\n", .{ConnPool.max_size});
+        return error.InvalidConfig;
+    }
 
-    var pool = try pg.Pool.init(io, init.gpa, .{
-        .size = pool_size,
-        .connect = .{ .host = db_host, .port = db_port },
-        .auth = .{
-            .username = "postgres",
-            .password = "postgres",
-            .database = "notes",
-        },
+    const pool = try ConnPool.init(io, init.gpa, pool_size, .{
+        .host = db_host,
+        .port = db_port,
+    }, .{
+        .username = "postgres",
+        .password = "postgres",
+        .database = "notes",
     });
     defer pool.deinit();
 
     var app: App = .{
         .allocator = init.gpa,
         .pool = pool,
-        .db_permits = .{ .permits = pool_size },
         .io = io,
         .jwt_secret = jwt_secret,
     };
 
     const address = try net.IpAddress.parse(host, port);
-    var server = try address.listen(io, .{ .reuse_address = true });
+    // The default backlog is 128. Go uses the kernel's somaxconn and tokio
+    // 1024; with 128, a load test opening hundreds of connections at once
+    // would see dropped SYNs and one-second retransmits on Zig alone.
+    var server = try address.listen(io, .{ .reuse_address = true, .kernel_backlog = 1024 });
     defer server.deinit(io);
 
-    _ = try pool.exec(@embedFile("sql/create_notes_table.sql"), .{});
-    _ = try pool.exec(@embedFile("sql/create_users_table.sql"), .{});
+    {
+        const lease = pool.acquire();
+        defer lease.release();
+        _ = try lease.conn.exec(@embedFile("sql/create_notes_table.sql"), .{});
+        _ = try lease.conn.exec(@embedFile("sql/create_users_table.sql"), .{});
+    }
 
     std.debug.print("Listening on http://{s}:{d}\n", .{ host, port });
 
@@ -94,7 +98,13 @@ pub fn main(init: std.process.Init) !void {
     defer connections.cancel(io);
 
     while (true) {
-        const stream = try server.accept(io);
+        const stream = server.accept(io) catch |err| {
+            // For example, out of file descriptors. Back off and keep serving
+            // the connections already open rather than exiting.
+            std.debug.print("failed to accept a connection: {t}\n", .{err});
+            io.sleep(.fromMilliseconds(10), .awake) catch {};
+            continue;
+        };
         connections.concurrent(io, handleConnection, .{ io, stream, &app }) catch |err| {
             std.debug.print("failed to start a connection handler: {t}\n", .{err});
             stream.close(io);
@@ -448,14 +458,15 @@ fn readBody(request: *std.http.Server.Request, arena: Allocator) ![]u8 {
 
 // Each query function below holds a database connection only while the query
 // runs. Rows are copied into the request's arena, so the connection is back in
-// the pool before the response is written.
+// the pool before the response is written. The deferred row or result deinit
+// runs before the deferred release, so the connection goes back idle.
 
 /// Returns false if the username is taken.
 fn insertUser(app: *App, username: []const u8, password_hash: []const u8) !bool {
-    try app.db_permits.wait(app.io);
-    defer app.db_permits.post(app.io);
+    const lease = app.pool.acquire();
+    defer lease.release();
 
-    const inserted = try app.pool.execOpts(
+    const inserted = try lease.conn.execOpts(
         @embedFile("sql/create_user.sql"),
         .{ username, password_hash },
         .{ .cache_name = "create_user" },
@@ -464,10 +475,10 @@ fn insertUser(app: *App, username: []const u8, password_hash: []const u8) !bool 
 }
 
 fn passwordHash(app: *App, arena: Allocator, username: []const u8) !?[]const u8 {
-    try app.db_permits.wait(app.io);
-    defer app.db_permits.post(app.io);
+    const lease = app.pool.acquire();
+    defer lease.release();
 
-    var row = (try app.pool.rowOpts(
+    var row = (try lease.conn.rowOpts(
         @embedFile("sql/get_user.sql"),
         .{username},
         .{ .cache_name = "get_user" },
@@ -485,10 +496,10 @@ fn queryNote(
     cache_name: []const u8,
     values: anytype,
 ) !?Note {
-    try app.db_permits.wait(app.io);
-    defer app.db_permits.post(app.io);
+    const lease = app.pool.acquire();
+    defer lease.release();
 
-    var row = (try app.pool.rowOpts(sql, values, .{ .cache_name = cache_name })) orelse
+    var row = (try lease.conn.rowOpts(sql, values, .{ .cache_name = cache_name })) orelse
         return null;
     defer row.deinit() catch {};
 
@@ -499,10 +510,10 @@ fn queryNote(
 }
 
 fn queryNotes(app: *App, arena: Allocator) ![]const Note {
-    try app.db_permits.wait(app.io);
-    defer app.db_permits.post(app.io);
+    const lease = app.pool.acquire();
+    defer lease.release();
 
-    var result = try app.pool.queryOpts(@embedFile("sql/list_notes.sql"), .{}, .{ .cache_name = "list_notes" });
+    var result = try lease.conn.queryOpts(@embedFile("sql/list_notes.sql"), .{}, .{ .cache_name = "list_notes" });
     defer result.deinit();
 
     var notes: std.ArrayList(Note) = .empty;
@@ -517,10 +528,10 @@ fn queryNotes(app: *App, arena: Allocator) ![]const Note {
 
 /// Returns false if there was no such note.
 fn removeNote(app: *App, id: i32) !bool {
-    try app.db_permits.wait(app.io);
-    defer app.db_permits.post(app.io);
+    const lease = app.pool.acquire();
+    defer lease.release();
 
-    const affected = try app.pool.execOpts(@embedFile("sql/delete_note.sql"), .{id}, .{
+    const affected = try lease.conn.execOpts(@embedFile("sql/delete_note.sql"), .{id}, .{
         .cache_name = "delete_note",
     });
     return (affected orelse 0) > 0;
@@ -560,4 +571,5 @@ test parseNoteId {
 
 test {
     _ = jwt;
+    _ = ConnPool;
 }

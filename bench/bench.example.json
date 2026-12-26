@@ -1,0 +1,67 @@
+{
+  "title": "Zig vs Zig vs Go vs Rust",
+  "targets": [
+    {
+      "name": "zig",
+      "server": {
+        "host": "root@ZIG_SERVER_PUBLIC_IP",
+        "binary": "../dist/zig_rest",
+        "command": "./zig_rest",
+        "cpus": "0,1",
+        "db_cpus": "2,3",
+        "env": { "HOST": "ZIG_SERVER_PRIVATE_IP", "JWT_SECRET": "change-me" },
+        "setup": "docker exec notes-db psql -U postgres -d notes -qc 'DROP TABLE IF EXISTS notes, users'"
+      },
+      "load": { "host": "root@ZIG_LOAD_PUBLIC_IP", "url": "http://ZIG_SERVER_PRIVATE_IP:8080" }
+    },
+    {
+      "name": "zig-epoll",
+      "server": {
+        "host": "root@ZIG_EPOLL_SERVER_PUBLIC_IP",
+        "binary": "../dist/zig_epoll",
+        "command": "./zig_epoll",
+        "cpus": "0,1",
+        "db_cpus": "2,3",
+        "env": { "HOST": "ZIG_EPOLL_SERVER_PRIVATE_IP", "JWT_SECRET": "change-me" },
+        "setup": "docker exec notes-db psql -U postgres -d notes -qc 'DROP TABLE IF EXISTS notes, users'"
+      },
+      "load": { "host": "root@ZIG_EPOLL_LOAD_PUBLIC_IP", "url": "http://ZIG_EPOLL_SERVER_PRIVATE_IP:8080" }
+    },
+    {
+      "name": "go",
+      "server": {
+        "host": "root@GO_SERVER_PUBLIC_IP",
+        "binary": "../dist/go_rest",
+        "command": "./go_rest",
+        "cpus": "0,1",
+        "db_cpus": "2,3",
+        "env": { "HOST": "GO_SERVER_PRIVATE_IP", "JWT_SECRET": "change-me" },
+        "setup": "docker exec notes-db psql -U postgres -d notes -qc 'DROP TABLE IF EXISTS notes, users'"
+      },
+      "load": { "host": "root@GO_LOAD_PUBLIC_IP", "url": "http://GO_SERVER_PRIVATE_IP:8080" }
+    },
+    {
+      "name": "rust",
+      "server": {
+        "host": "root@RUST_SERVER_PUBLIC_IP",
+        "binary": "../dist/rust_rest",
+        "command": "./rust_rest",
+        "cpus": "0,1",
+        "db_cpus": "2,3",
+        "env": { "HOST": "RUST_SERVER_PRIVATE_IP", "JWT_SECRET": "change-me" },
+        "setup": "docker exec notes-db psql -U postgres -d notes -qc 'DROP TABLE IF EXISTS notes, users'"
+      },
+      "load": { "host": "root@RUST_LOAD_PUBLIC_IP", "url": "http://RUST_SERVER_PRIVATE_IP:8080" }
+    }
+  ],
+  "run": {
+    "scenario": "get",
+    "conns": 256,
+    "start_rate": 1000,
+    "end_rate": 50000,
+    "ramp_s": 300,
+    "steps": 10,
+    "hold_s": 0,
+    "timeout_ms": 5000
+  }
+}

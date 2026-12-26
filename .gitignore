@@ -3,3 +3,7 @@ zig-out/
 zig-pkg/
 /go/go_rest
 /rust/target/
+/dist/
+/bin/
+/runs/
+/bench/bench.json

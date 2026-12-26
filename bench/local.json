@@ -1,0 +1,55 @@
+{
+  "title": "Zig vs Zig vs Go vs Rust · local rehearsal",
+  "targets": [
+    {
+      "name": "zig",
+      "server": {
+        "host": "local",
+        "dir": "..",
+        "command": "./zig/zig-out/bin/zig_rest",
+        "env": { "PORT": "8081", "JWT_SECRET": "super-secret", "DB_POOL_SIZE": "24" }
+      },
+      "load": { "host": "local", "url": "http://127.0.0.1:8081" }
+    },
+    {
+      "name": "zig-epoll",
+      "server": {
+        "host": "local",
+        "dir": "..",
+        "command": "./zig/zig-out/bin/zig_epoll",
+        "env": { "PORT": "8084", "JWT_SECRET": "super-secret", "DB_POOL_SIZE": "24" }
+      },
+      "load": { "host": "local", "url": "http://127.0.0.1:8084" }
+    },
+    {
+      "name": "go",
+      "server": {
+        "host": "local",
+        "dir": "..",
+        "command": "./go/go_rest",
+        "env": { "PORT": "8082", "JWT_SECRET": "super-secret", "DB_POOL_SIZE": "24" }
+      },
+      "load": { "host": "local", "url": "http://127.0.0.1:8082" }
+    },
+    {
+      "name": "rust",
+      "server": {
+        "host": "local",
+        "dir": "..",
+        "command": "./rust/target/release/rust_rest",
+        "env": { "PORT": "8083", "JWT_SECRET": "super-secret", "DB_POOL_SIZE": "24" }
+      },
+      "load": { "host": "local", "url": "http://127.0.0.1:8083" }
+    }
+  ],
+  "run": {
+    "scenario": "get",
+    "conns": 64,
+    "start_rate": 500,
+    "end_rate": 6000,
+    "ramp_s": 60,
+    "steps": 6,
+    "hold_s": 15,
+    "timeout_ms": 5000
+  }
+}

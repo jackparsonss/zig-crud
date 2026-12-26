@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bench Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="uPlot.min.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="title-block">
+    <h1 id="title">Zig vs Go vs Rust</h1>
+    <p class="subtitle" id="subtitle">Connecting…</p>
+  </div>
+  <div class="run-block">
+    <div class="stat">
+      <span class="stat-label">Offered load</span>
+      <span class="stat-value"><span id="offered">—</span><span class="stat-unit">req/s</span></span>
+    </div>
+    <div class="stat">
+      <span class="stat-label" id="phase">Idle</span>
+      <span class="stat-value"><span id="elapsed">0:00</span><span class="stat-unit" id="total"></span></span>
+    </div>
+    <div class="progress" aria-hidden="true"><div class="progress-fill" id="progress"></div></div>
+  </div>
+  <div class="actions">
+    <button class="ghost" id="results-btn" title="Results table (R)">Results</button>
+    <button class="ghost" id="controls-btn" title="Controls (C)">Controls</button>
+  </div>
+</header>
+
+<main>
+  <section class="cards" id="cards" aria-label="Servers"></section>
+  <div class="legend" id="legend"></div>
+  <section class="charts">
+    <figure class="chart" data-chart="throughput">
+      <figcaption>Throughput <span>successful requests per second</span></figcaption>
+      <div class="plot"></div>
+    </figure>
+    <figure class="chart" data-chart="p99">
+      <figcaption>p99 latency <span>99% of requests were faster · log scale</span></figcaption>
+      <div class="plot"></div>
+    </figure>
+    <figure class="chart" data-chart="p50">
+      <figcaption>Median latency <span>p50 · log scale</span></figcaption>
+      <div class="plot"></div>
+    </figure>
+    <figure class="chart" data-chart="errors">
+      <figcaption>Errors <span>failed or timed-out requests per second</span></figcaption>
+      <div class="plot"></div>
+    </figure>
+    <figure class="chart" data-chart="cpu">
+      <figcaption>Server CPU <span>share of its own cores · dotted: its Postgres</span></figcaption>
+      <div class="plot"></div>
+    </figure>
+    <figure class="chart" data-chart="memory">
+      <figcaption>Server memory <span>resident set size</span></figcaption>
+      <div class="plot"></div>
+    </figure>
+  </section>
+</main>
+
+<aside class="drawer" id="drawer" aria-label="Controls" hidden>
+  <div class="drawer-head">
+    <h2>Load</h2>
+    <button class="icon" id="drawer-close" aria-label="Close controls">✕</button>
+  </div>
+  <p class="replay-note" id="replay-note" hidden>Replaying a recording. Controls are off.</p>
+  <form id="run-form" class="form">
+    <label class="wide"><span class="label-text">Scenario</span>
+      <select name="scenario" id="scenario"></select>
+    </label>
+    <label><span class="label-text">Start rate <span class="hint">req/s</span></span><input name="start_rate" type="number" min="0" step="any"></label>
+    <label><span class="label-text">End rate <span class="hint">req/s</span></span><input name="end_rate" type="number" min="0" step="any"></label>
+    <label><span class="label-text">Ramp <span class="hint">seconds</span></span><input name="ramp_s" type="number" min="0" step="any"></label>
+    <label><span class="label-text">Steps <span class="hint">0 = smooth</span></span><input name="steps" type="number" min="0" step="1"></label>
+    <label><span class="label-text">Hold at end <span class="hint">s, 0 = until stopped</span></span><input name="hold_s" type="number" min="0" step="any"></label>
+    <label><span class="label-text">Connections <span class="hint">per server</span></span><input name="conns" type="number" min="1" step="1"></label>
+    <label><span class="label-text">Timeout <span class="hint">ms</span></span><input name="timeout_ms" type="number" min="100" step="any"></label>
+    <p class="plan wide" id="plan"></p>
+    <div class="buttons wide">
+      <button type="submit" class="primary" id="start-btn">Start run</button>
+      <button type="button" class="ghost" id="hold-btn">Hold</button>
+      <button type="button" class="danger" id="stop-btn">Stop</button>
+    </div>
+    <p class="form-error wide" id="form-error" role="alert"></p>
+  </form>
+
+  <section class="manual">
+    <h3>Set the rate by hand</h3>
+    <div class="manual-row">
+      <input type="range" id="rate-slider" min="0" max="50000" step="100">
+      <input type="number" id="rate-input" min="0" step="any">
+      <button class="ghost" id="rate-btn">Set</button>
+    </div>
+  </section>
+
+  <section>
+    <h3>Agents</h3>
+    <ul class="agents" id="agents"></ul>
+  </section>
+
+  <section class="logs-section">
+    <h3>Logs</h3>
+    <ol class="logs" id="logs"></ol>
+  </section>
+</aside>
+
+<div class="overlay" id="results" hidden>
+  <div class="results-panel" role="dialog" aria-labelledby="results-title">
+    <div class="drawer-head">
+      <h2 id="results-title">Results <span id="results-scenario"></span></h2>
+      <button class="icon" id="results-close" aria-label="Close results">✕</button>
+    </div>
+    <table class="results-table">
+      <thead>
+        <tr>
+          <th>Server</th>
+          <th>Peak throughput</th>
+          <th>p50 at peak</th>
+          <th>p99 at peak</th>
+          <th>Error rate</th>
+          <th>Peak CPU</th>
+          <th>Peak Postgres CPU</th>
+          <th>Peak memory</th>
+        </tr>
+      </thead>
+      <tbody id="results-body"></tbody>
+    </table>
+    <p class="results-note">Peak throughput is the best second of the run, and the latency columns are from that same second. CPU is a share of the cores each one may use. ★ marks the best in a column.</p>
+  </div>
+</div>
+
+<div class="tooltip" id="tooltip" hidden></div>
+
+<script src="uPlot.iife.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

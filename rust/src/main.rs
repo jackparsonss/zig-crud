@@ -119,7 +119,10 @@ async fn main() -> Result<(), Error> {
         let (stream, _) = match listener.accept().await {
             Ok(connection) => connection,
             Err(err) => {
+                // For example, out of file descriptors. Back off rather than
+                // spinning on the error.
                 eprintln!("failed to accept a connection: {err}");
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
                 continue;
             }
         };
